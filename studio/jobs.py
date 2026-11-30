@@ -12,7 +12,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import brain, config, creators, ctx, facecam, fetch_model, games, hashtags, load, media, quality, render, roman, safe, transcribe, usage
+from . import brain, config, creators, ctx, facecam, fetch_model, games, hashtags, load, media, montage, quality, render, roman, safe, transcribe, usage, writer
 
 class _FairQueue:
     """Whose video is next. Each person has their own line and the lines take turns, so someone who adds ten
@@ -110,7 +110,7 @@ on_clip_ready: list = []   # callbacks (job, clip), run once when a clip first f
 
 DEFAULTS = {"max_clips": 6, "min_len": 15, "max_len": 60, "style": "bounce", "layout": "blur", "quality": 720,
             "range_start": None, "range_end": None, "captions": True, "hook_text": "", "description_text": "",
-            "lang": "en"}   # lang: the language spoken
+            "lang": "en", "smart_edit": True}   # lang: the language spoken; smart_edit: cut pauses, zooms, replay (montage.py)
 
 
 LIMITS = {"max_clips": (1, 20), "min_len": (5, 120), "max_len": (10, 180), "quality": (360, 1080)}
@@ -120,9 +120,9 @@ def clean_options(options) -> dict:
     """Only known settings, each inside its allowed range. Raises ValueError on nonsense."""
     out = {}
     for k, v in (options if isinstance(options, dict) else {}).items():
-        if k == "captions":
+        if k in ("captions", "smart_edit"):
             if not isinstance(v, bool):
-                raise ValueError("Captions must be on or off.")
+                raise ValueError(("Captions" if k == "captions" else "Smart edit") + " must be on or off.")
             out[k] = v
             continue
         if k in ("hook_text", "description_text"):     # kept even when empty: it clears the creator's own text for this video
@@ -321,6 +321,8 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
     else:
         d, base, creator = config.user_dir(ctx.uid()) / "jobs" / jid, dict(DEFAULTS), None
     opts = {**base, **clean_options(options)}
+    if source.get("type") == "url" and source.get("url"):
+        source = {**source, "canonical": media.canonical_url(source["url"])}   # how "already added?" recognises it
     if opts["min_len"] >= opts["max_len"]:
         opts["min_len"] = max(5, opts["max_len"] - 5)
     job = {"id": jid, "user": ctx.uid(), "kind": kind, "creator": creator, "dir": str(d), "created": time.time(), "source": source,
@@ -334,6 +336,28 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
     if enqueue:
         _q.put(("job", jid, None), user=job["user"])
     return job
+
+
+def already_added(url: str = "", fingerprint: str = "", options=None):
+    """This person's video that is the same as the one being added, or None.
+
+    A link counts as the same when it names the same video (any spelling of the address, see media.canonical_url)
+    and the same part of it: clipping minutes 0-20 and then 20-40 of one stream is two different jobs. A file counts
+    as the same when its contents match. Live recordings never count."""
+    want = media.canonical_url(url) if url else ""
+    opts = options if isinstance(options, dict) else {}
+    span = (opts.get("range_start") or None, opts.get("range_end") or None)
+    for j in list_jobs():
+        if j.get("kind") != "video" or j.get("status") == "error":
+            continue
+        s = j.get("source") or {}
+        if want and s.get("type") == "url" and (s.get("canonical") or media.canonical_url(s.get("url", ""))) == want:
+            o = j.get("options") or {}
+            if (o.get("range_start") or None, o.get("range_end") or None) == span:
+                return j
+        if fingerprint and s.get("fingerprint") == fingerprint:
+            return j
+    return None
 
 
 def enqueue(job):
@@ -377,9 +401,13 @@ def request_render(jid, cid, changes: dict):
     new = dict(clip)
     if "captions" in changes:
         new.update(clean_options({"captions": changes["captions"]}))
+    if "smart_edit" in changes:
+        new.update(clean_options({"smart_edit": changes["smart_edit"]}))
     for k in ("start", "end"):
         if k in changes:
             new[k] = round(float(changes[k]), 2)
+    if (new["start"], new["end"]) != (clip["start"], clip["end"]):
+        new["edit_locked"] = True      # the person chose these bounds: the smart edit works inside them, never moves them
     if "src_offset" in clip:  # live clip: can only move inside the saved piece of stream
         new["start"] = max(new["start"], clip["src_offset"])
         new["end"] = min(new["end"], clip["src_end"])
@@ -462,9 +490,51 @@ def render_one(job, clip, words):
         src = Path(clip["src"]) if clip.get("src") else Path(job["source_path"])
         if not clip.get("src"):
             clip["end"] = min(clip["end"], job["duration"])
-        local = dict(clip, start=clip["start"] - off, end=clip["end"] - off, hook=roman.to_roman(clip.get("hook") or ""))
+        _smart_edit(job, clip, words, src, off)
+        if clip.get("version", 0) == 0 and "writer" not in clip:
+            # The second AI rewrites the hook, title and description once, before the first render. It never
+            # stops the clip: without it, or when it fails, the first AI's text is used.
+            try:
+                writer.improve(job, clip, words, src, off)
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            save(job)
+        if clip.get("layout") in ("gameplay", "camtop"):
+            # The webcam's place set by hand on the creator's Setup wins over any found by looking.
+            try:
+                hand = creators.facecam_pixels((creators.get(job["creator"]) or {}).get("facecam_box"),
+                                               job.get("width"), job.get("height")) if job.get("creator") else None
+            except Exception:  # noqa: BLE001
+                hand = None
+            if hand:
+                clip["facecam"] = hand
+        if clip.get("layout") in ("gameplay", "camtop") and not clip.get("facecam"):
+            # Switched to a webcam layout after the clip was made: use the webcam found for the video, or look
+            # for it once in this clip's own piece of stream.
+            box = job.get("facecam")
+            if not box and clip.get("src") and not job.get("facecam_looked"):
+                job["facecam_looked"] = True
+                try:
+                    got = facecam.detect(src, ask=brain.look_for_facecam)
+                    if got and got.get("conf") == "high":
+                        box = job["facecam"] = [got["x"], got["y"], got["w"], got["h"]]
+                except Exception:  # noqa: BLE001 - no webcam: the layout falls back to the game alone
+                    box = None
+            if box:
+                clip["facecam"] = box
+        local = dict(clip, start=clip["start"] - off, end=clip["end"] - off, hook=roman.to_roman(clip.get("hook") or ""),
+                     edit=montage.shifted(clip.get("edit"), -off), smart_edit=_wants_edit(job, clip))
         near = _caption_words(job, clip, words, off) if clip.get("captions", True) else []
-        out = render.render_clip(src, d / "clips", clip["id"], local, near, job["width"], job["height"])
+        try:
+            out = render.render_clip(src, d / "clips", clip["id"], local, near, job["width"], job["height"])
+        except Exception:  # noqa: BLE001
+            if not (local["smart_edit"] and montage.has_effect(local["edit"])):
+                raise
+            # The edited version could not be made: the clip is made plain rather than lost.
+            traceback.print_exc()
+            out = render.render_clip(src, d / "clips", clip["id"], dict(local, smart_edit=False), near,
+                                     job["width"], job["height"])
+            clip["edit_note"] = "The smart edit could not be made for this clip, so it was made without it."
         clip.update(out, status="done", version=clip.get("version", 0) + 1, error=None)
         post = {k: clip[k] for k in ("title", "description", "hashtags", "hook", "start", "end", "score")}
         (d / "clips" / f"{clip['id']}.json").write_text(json.dumps(post, indent=1), encoding="utf-8")
@@ -480,6 +550,38 @@ def render_one(job, clip, words):
     except Exception as e:  # noqa: BLE001
         clip.update(status="error", error=safe.friendly(e, 400))
         creators.log(job["creator"], f"Clip failed: {safe.friendly(e, 200)}")
+    save(job)
+
+
+def _wants_edit(job, clip) -> bool:
+    v = clip.get("smart_edit")
+    return bool((job.get("options") or {}).get("smart_edit", True) if v is None else v)
+
+
+def _smart_edit(job, clip, words, src, off):
+    """The editing plan for a clip (montage.py), made once for its bounds and kept. The plan's bounds become the
+    clip's bounds, unless the person set them by hand. Never stops the clip: it is made plain if this fails."""
+    if not _wants_edit(job, clip):
+        return
+    plan = clip.get("edit")
+    now = [round(clip["start"], 2), round(clip["end"], 2)]
+    if plan and (now == plan.get("for") or now == [round(plan["start"], 2), round(plan["end"], 2)]):
+        clip["start"], clip["end"] = plan["start"], plan["end"]
+        return
+    o = job.get("options") or {}
+    lo = clip.get("src_offset", 0.0) if clip.get("src") else 0.0
+    hi = clip.get("src_end", job.get("duration") or clip["end"]) if clip.get("src") else (job.get("duration") or clip["end"])
+    lock = bool(clip.get("edit_locked")) or clip.get("reason") == "Clipped by hand."
+    length = clip["end"] - clip["start"]
+    try:
+        usage.set_context(job.get("creator"), job.get("title") or "")
+        p = montage.plan(clip, words, src, off, min(float(o.get("min_len", 15)), length), max(float(o.get("max_len", 60)), length),
+                         lo, hi, lock=lock, log=lambda m: creators.log(job.get("creator"), m))
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        return
+    clip["edit"] = p
+    clip["start"], clip["end"] = p["start"], p["end"]
     save(job)
 
 
@@ -857,7 +959,7 @@ def _run_job(job):
         for c in found:
             c.update(id=f"clip{len(job['clips']) + 1:02d}", start=round(c["start"] + shift, 2),
                      end=round(c["end"] + shift, 2), style=o["style"], layout=o["layout"],
-                     captions=o.get("captions", True), status="queued", version=0)
+                     captions=o.get("captions", True), smart_edit=o.get("smart_edit", True), status="queued", version=0)
             if o.get("hook_text"):        # the person's own big text, on every clip, in place of the AI's
                 c["hook"] = o["hook_text"]
             if o.get("description_text"):  # ...and their own description, exactly as written
@@ -866,7 +968,7 @@ def _run_job(job):
                 hashtags.apply(c, words, job["title"], job["uploader"], game)
             # Only the gameplay layout uses a webcam, so it is only looked for then, and only once: a
             # stream with no webcam is not looked for again on every clip of it.
-            if o["layout"] == "gameplay" and face is False:
+            if o["layout"] in ("gameplay", "camtop") and face is False:
                 face = _facecam(job)
             if face:
                 c["facecam"] = face

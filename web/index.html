@@ -821,6 +821,24 @@ dialog[open]{animation:fadein .16s ease}
   .set-sec h2{font-size:16px}
   .ai-big{font-size:24px}
 }
+/* Find videos (studio/hunt.py) */
+.hunt-card .shot{aspect-ratio:16/9;cursor:pointer}
+.hunt-card .shot .ph{display:flex;align-items:center;justify-content:center;height:100%;color:#fff8}
+.hunt-card .shot .ph svg{width:34px;height:34px}
+.hunt-card .ttl{white-space:normal}
+.hunt-card .why{font-size:12px;color:var(--dim);line-height:1.35;margin-top:2px}
+.hunt-card.picked{border-color:var(--brand)}
+.hunt-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 16px}
+.hunt-bar select{width:auto;flex:0 0 auto;height:34px;border-radius:999px;border:1px solid var(--line);padding:0 10px;background:#fff;font:inherit;font-size:13px}
+.hunt-set{margin-top:14px}
+.hunt-set summary{cursor:pointer;font-weight:600;font-size:13px;color:var(--dim)}
+.hunt-set .og{margin-top:12px}
+.hunt-set textarea,.hunt-set input:not([type=checkbox]){width:100%}
+.hunt-done{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.hunt-done a{color:var(--text)}
+.hookvars{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 6px}
+.hookvars .chip{height:28px;font-size:12px}
+.edit-note{font-size:12px;color:var(--dim);background:var(--muted);border-radius:10px;padding:8px 10px;margin:4px 0}
 </style>
 </head>
 <body>
@@ -854,6 +872,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const I = {
+ "search": "<path d=\"M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z\"/>",
  "github": "<path fill-rule=\"evenodd\" transform=\"scale(16)\" d=\"M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z\"/>",
  "instagram": "<rect x=\"32\" y=\"32\" width=\"192\" height=\"192\" rx=\"56\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"18\"/><circle cx=\"128\" cy=\"128\" r=\"42\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"18\"/><circle cx=\"184\" cy=\"72\" r=\"13\"/>",
  "chat": "<path d=\"M128,24A104,104,0,0,0,36.18,176.88L24.83,210.93a16,16,0,0,0,20.24,20.24l34.05-11.35A104,104,0,1,0,128,24Zm0,192a87.87,87.87,0,0,1-44.06-11.81,8,8,0,0,0-6.54-.67L40,216,52.47,178.6a8,8,0,0,0-.66-6.54A88,88,0,1,1,128,216Zm12-88a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm-44,0a12,12,0,1,1-12-12A12,12,0,0,1,96,128Zm88,0a12,12,0,1,1-12-12A12,12,0,0,1,184,128Z\"/>",
@@ -919,7 +938,7 @@ const opts = (map, val) => Object.entries(map).map(([k, v]) => `<option value="$
 async function api(path, opt) {
   const r = await fetch(path, opt);
   if (r.status === 401) { location.href = "/login"; throw new Error("Please sign in."); }
-  if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch {} throw new Error(typeof d === "string" ? d : "Something went wrong"); }
+  if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch {} const err = new Error(typeof d === "string" ? d : "Something went wrong"); err.status = r.status; throw err; }
   return r.json();
 }
 const send = (path, body, method = "POST") => api(path, {method, headers:{"Content-Type":"application/json"}, body:JSON.stringify(body ?? {})});
@@ -1258,6 +1277,7 @@ function moveInd() {
 }
 function drawShell() {  const nav = (v, icon, label, extra = "") => `<button class="nav-item ${S.view === v ? "on" : ""}" data-act="go" data-v="${esc(v)}" title="${esc(label)}">${icon}<span class="label">${esc(label)}</span>${extra}</button>`;
   put($("#nav"), nav("overview", navIc("home", "overview"), "Home") +
+    nav("hunt", navIc("search", "hunt"), "Find videos", S.hunt?.state?.running ? `<span class="working" title="Searching now"><i></i>Searching</span>` : "") +
     nav("library", navIc("film", "library"), "All videos", (() => { const w = S.jobs.filter(j => ["queued", "running"].includes(j.status)).length;
       return w ? `<span class="working" title="${w} working now"><i></i>${w} working</span>` : S.jobs.length ? `<span class="count">${S.jobs.length}</span>` : ""; })()) +
     `<h4><span>Creators</span></h4>` +
@@ -1275,7 +1295,8 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
       <button class="icon-btn bell" data-act="bell" title="Notifications" aria-label="Notifications${S.status.unread ? `, ${S.status.unread} new` : ""}" aria-haspopup="dialog">${ic("bell")}${S.status.unread ? `<span class="dotn">${S.status.unread > 9 ? "9+" : S.status.unread}</span>` : ""}</button></div>` : ""));
   const c = creator();
   const recording = S.creators.filter(x => x.live_job).length;
-  let title = {overview:"Home", library:"All videos", settings:"Settings", usage:"AI usage"}[S.view] || "", sub = "", act = "";
+  let title = {overview:"Home", library:"All videos", settings:"Settings", usage:"AI usage", hunt:"Find videos"}[S.view] || "", sub = "", act = "";
+  if (S.view === "hunt") sub = "Fresh clips and videos worth clipping, ranked by how popular they are right now. No API keys needed.";
   if (S.view === "usage") sub = "What the AI has been used for.";
   if (S.view === "overview") sub = `${greeting()}. ${S.creators.length} creator${S.creators.length === 1 ? "" : "s"}${recording ? `, ${recording} recording now` : ""}.`;
   if (S.view === "library") sub = "Every video and recording, across all creators.";
@@ -1313,7 +1334,7 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
   put($("#title"), `<span>${esc(title)}</span>`); put($("#subtitle"), subHtml ?? esc(sub)); put($("#actions"), act);
 }
 
-const ROUTES = {overview: "", library: "videos", settings: "settings", usage: "usage"};
+const ROUTES = {overview: "", library: "videos", settings: "settings", usage: "usage", hunt: "find"};
 function pathFor(v, tab) {
   if (v.startsWith("c:")) return `/app/creators/${encodeURIComponent(v.slice(2))}${tab && tab !== "clips" ? "/" + tab : ""}`;
   if (v === "settings") return "/app/settings" + (tab ? "/" + tab : "");
@@ -1347,6 +1368,7 @@ function go(v, tab, fromHistory) {
   else if (v === "library") view.innerHTML = `<div id="add"></div><div id="jobs"></div>`;
   else if (v === "settings") view.innerHTML = `<div id="sform"></div>`;
   else if (v === "usage") { view.innerHTML = `<div id="usage"></div>`; loadUsage(); }
+  else if (v === "hunt") { view.innerHTML = `<div id="hunt"><div class="set-load">Loading…</div></div>`; loadHunt(); }
   else view.innerHTML = `<div id="stream"></div><div id="cbody"></div>`;   // the live player stays put across tabs: no restart, no rebuffer
   if ($("#add")) drawAdd(v === "overview" ? "hero" : "compact");
   if (v === "overview" && window.GradientASCII) { try { window._gaStop = GradientASCII($("#appAscii"), {colors: ["#ffb27a", "#ffffff", "#ffd2ae", "#ffe0c2", "#fff1e6"], shape: "horizon", lightMode: true, cellSize: 16, density: 0.8, glyphOpacity: 0.26, gradientOpacity: 0.32, glow: 0.06, grain: 0.06, mouseInteraction: false, clickEffect: "none"}); } catch {} }
@@ -1365,6 +1387,117 @@ function setTab(t) {
   if (t === "setup") drawCreatorForm();
   render();
 }
+
+/* ============================================================ find videos (studio/hunt.py) */
+const huntSel = () => (S.huntSel = S.huntSel || new Set());
+const hAgo = t => { if (!t) return ""; const h = (Date.now() / 1000 - t) / 3600; return h < 1 ? Math.max(1, Math.round(h * 60)) + " min ago" : h < 48 ? Math.round(h) + " h ago" : Math.round(h / 24) + " days ago"; };
+const PLATN = {twitch: "Twitch", youtube: "YouTube", kick: "Kick"};
+async function loadHunt() {
+  try { S.hunt = await api("/api/hunt"); } catch (e) { const h = $("#hunt"); if (h) h.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  drawHunt(); if (S.hunt.state?.running) huntPoll();
+}
+function huntPoll() {
+  clearTimeout(S.huntTimer);
+  S.huntTimer = setTimeout(async () => {
+    if (S.view !== "hunt") return;
+    try { S.hunt = await api("/api/hunt"); drawHunt(); drawShell(); } catch {}
+    if (S.hunt?.state?.running) huntPoll();
+    else if (S.hunt?.state?.error) toast(S.hunt.state.error, "bad");
+    else toast(`Search finished: ${S.hunt.items.length} video${S.hunt.items.length === 1 ? "" : "s"} to choose from.`, "ok");
+  }, 2500);
+}
+const lines = a => (a || []).join("\n");
+function huntDefaults() {
+  return {topic: "GTA 6", game: "Grand Theft Auto VI", youtube_queries: "xQc GTA 6\nKai Cenat GTA 6\nIShowSpeed GTA 6\nTheBurntPeanut GTA 6\nJynxzi GTA 6\nCaseOh GTA 6\nLacy GTA 6\nstreamer reacts GTA 6\nGTA 6 stream funny moment\nGTA 6 streamer rage\nGTA 6 easter egg\nGTA 6 physics glitch",
+    must_match: "gta 6\ngta vi\ngta6", twitch_channels: "kaicenat\nxqc\njynxzi\ncaseoh_\nlacy\nhasanabi\ntheburntpeanut\nstableronaldo\njasontheween\nsummit1g\nohnepixel\nzackrawrr\nmoonmoon\nlirik\ntarik\nextraemily\nplaqueboymax\nfanum\nsketch",
+    kick_channels: "xqc\nhstikkytokky\nadinross\nn3on\niceposeidon\ncuffem", hours: 48, per_channel: 5, per_query: 10, youtube_max_minutes: 15,
+    min_views: {youtube: 20000, twitch: 1000, kick: 200}, english_only: true, picker: true, picker_top: 25, picker_min: 30};
+}
+function huntForm() {
+  const v = id => $("#" + id)?.value ?? "", n = id => Number($("#" + id)?.value || 0);
+  return {topic: v("h_topic"), game: v("h_game"), youtube_queries: v("h_queries"), must_match: v("h_must"), twitch_channels: v("h_twitch"),
+    kick_channels: v("h_kick"), hours: n("h_hours"), per_channel: n("h_perch"), per_query: n("h_perq"), youtube_max_minutes: n("h_maxmin"),
+    min_views: {youtube: n("h_mv_yt"), twitch: n("h_mv_tw"), kick: n("h_mv_kk")}, english_only: $("#h_en").checked, picker: $("#h_pick").checked,
+    picker_top: n("h_ptop"), picker_min: n("h_pmin"), title_bonus: v("h_bonus"), title_penalty: v("h_penalty"), reedit_words: v("h_reedit"),
+    sources: S.hunt?.settings.sources || []};
+}
+function huntCard(it, rank) {
+  const sel = huntSel().has(it.id), pick = it.pick;
+  const pic = it.thumb ? `<img src="/api/hunt/thumb/${esc(it.id)}" alt="" loading="lazy">` : `<span class="ph">${ic("play")}</span>`;
+  const meta = [PLATN[it.platform] + (it.kind === "clip" ? " clip" : ""), it.channel, it.views ? fmtK(it.views) + " views" : "", hAgo(it.published)].filter(Boolean).map(esc).join(" · ");
+  return `<article class="clip hunt-card ${sel ? "picked" : ""}">
+    <button class="shot" data-act="huntopen" data-url="${esc(it.url)}" title="Open the video on ${esc(PLATN[it.platform])}" aria-label="Open: ${esc(it.title)}">${pic}
+      <span class="badge l ${pick ? scoreCls(pick.score) : ""}" title="${pick ? "The AI's guess that a clip-worthy moment is inside" : "Place by popularity"}">${pick ? "AI " + pick.score : "#" + rank}</span>${it.duration ? `<span class="badge r">${fmt(it.duration)}</span>` : ""}</button>
+    <div class="clip-body">
+      <div class="hook" style="text-transform:none">${esc(it.title || "Untitled")}</div>
+      <div class="ttl">${meta}</div>
+      ${pick?.reason ? `<div class="why">${esc(pick.reason)}</div>` : ""}
+      <div class="clip-foot">
+        <label class="selck" title="Tick to clip it with others"><input type="checkbox" data-hsel="${esc(it.id)}" ${sel ? "checked" : ""} aria-label="Tick this video"></label>
+        <button class="btn sm icon ghost" data-act="hunthide" data-id="${esc(it.id)}" title="Hide: not for me" aria-label="Hide this video">${ic("x")}</button>
+        <span class="grow"></span>
+        <button class="btn sm primary" data-act="hunttake" data-id="${esc(it.id)}">${ic("scissors")}Clip it</button>
+      </div>
+    </div></article>`;
+}
+function drawHunt() {
+  const box = $("#hunt"), H = S.hunt; if (!box || !H) return;
+  const st = H.state || {}, s = H.settings, on = new Set(s.sources);
+  const counts = Object.entries(st.counts || {}).map(([k, c]) => `${H.sources[k]}: ${c.found} found${c.new ? `, ${c.new} new` : ""}`).join(" · ");
+  const status = st.running ? `<span class="pill warn">${ic("clock")}Searching</span> ${esc(st.stage || "")}${counts ? " · " + esc(counts) : ""}`
+    : st.finished ? `Last search ${esc(hAgo(st.finished))}${counts ? " · " + esc(counts) : ""}${st.error ? ` · <span style="color:var(--bad)">${esc(st.error)}</span>` : ""}` : "Press Search to look for fresh videos.";
+  const notes = (st.notes || []).map(n => `<div class="sub">${ic("warn")} ${esc(n)}</div>`).join("");
+  const crOpts = `<option value="">No creator (All videos)</option>` + S.creators.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+  const keepCr = $("#h_creator")?.value || "", keepTop = $("#h_top")?.value || "3", open = $("#hunt .hunt-set")?.open;
+  box.innerHTML = `<section class="card">
+      <div class="row" style="gap:6px;align-items:center">
+        ${Object.entries(H.sources).map(([k, l]) => `<button type="button" class="chip ${on.has(k) ? "on" : ""}" data-act="huntsrc" data-k="${esc(k)}" aria-pressed="${on.has(k)}">${on.has(k) ? ic("check") : ""}${esc(l)}</button>`).join("")}
+        <span class="grow"></span>
+        <button class="btn primary" data-act="huntrun" ${st.running ? "disabled" : ""}>${ic("search")}${st.running ? "Searching…" : "Search"}</button>
+      </div>
+      <p class="sub" style="margin-top:10px">${status}</p>${notes}
+      ${H.ai_ready ? (s.picker ? `<p class="help" style="margin-top:6px">The AI looks at the best ${s.picker_top} finds before anything is downloaded (title, numbers, top comments, thumbnail) and hides the ones unlikely to hold a good clip${H.turned_down ? ` (${H.turned_down} hidden so far)` : ""}.</p>` : "") : `<p class="help" style="margin-top:6px">With an AI key (Settings, AI) the AI also looks at the best finds before anything is downloaded. Without one they are ranked by popularity only.</p>`}
+      <details class="hunt-set" ${open ? "open" : ""}><summary>Search settings: what and where to look</summary>
+        <div class="og">
+          <div class="ob"><label class="f"><span class="ot" style="margin:0">Topic</span><input id="h_topic" value="${esc(s.topic)}" maxlength="60"></label></div>
+          <div class="ob"><label class="f"><span class="ot" style="margin:0">Game (Twitch and Kick clips must be from it; empty: any)</span><input id="h_game" value="${esc(s.game)}" maxlength="60"></label></div>
+          <div class="ob wide"><label class="f"><span class="ot" style="margin:0">YouTube searches, one per line</span><textarea id="h_queries" rows="4">${esc(lines(s.youtube_queries))}</textarea></label></div>
+          <div class="ob"><label class="f"><span class="ot" style="margin:0">Twitch channels, one per line</span><textarea id="h_twitch" rows="5">${esc(lines(s.twitch_channels))}</textarea></label></div>
+          <div class="ob"><label class="f"><span class="ot" style="margin:0">Kick channels, one per line</span><textarea id="h_kick" rows="5">${esc(lines(s.kick_channels))}</textarea></label></div>
+          <div class="ob"><label class="f"><span class="ot" style="margin:0">A YouTube video must mention one of (one per line)</span><textarea id="h_must" rows="3">${esc(lines(s.must_match))}</textarea></label></div>
+          <div class="ob"><div class="ot">Freshness and amount</div><div class="two">
+            <label class="f">Last hours<input id="h_hours" type="number" min="1" max="336" value="${s.hours}"></label>
+            <label class="f">Clips per channel<input id="h_perch" type="number" min="1" max="20" value="${s.per_channel}"></label>
+            <label class="f">Results per search<input id="h_perq" type="number" min="1" max="30" value="${s.per_query}"></label>
+            <label class="f">Longest YouTube (min)<input id="h_maxmin" type="number" min="1" max="240" value="${s.youtube_max_minutes}"></label></div></div>
+          <div class="ob"><div class="ot">Fewest views</div><div class="two">
+            <label class="f">YouTube<input id="h_mv_yt" type="number" min="0" value="${s.min_views.youtube}"></label>
+            <label class="f">Twitch<input id="h_mv_tw" type="number" min="0" value="${s.min_views.twitch}"></label>
+            <label class="f">Kick<input id="h_mv_kk" type="number" min="0" value="${s.min_views.kick}"></label></div></div>
+          <div class="ob"><div class="ot">The AI's look before downloading</div>
+            <label class="sw"><input type="checkbox" id="h_pick" ${s.picker ? "checked" : ""}><span>Let the AI look at the best finds</span></label>
+            <div class="two"><label class="f">How many it looks at<input id="h_ptop" type="number" min="0" max="60" value="${s.picker_top}"></label>
+            <label class="f">Hide below this score<input id="h_pmin" type="number" min="0" max="100" value="${s.picker_min}"></label></div>
+            <label class="sw"><input type="checkbox" id="h_en" ${s.english_only ? "checked" : ""}><span>English videos only</span></label></div>
+          <div class="ob"><label class="f"><span class="ot" style="margin:0">Title words that rank higher</span><textarea id="h_bonus" rows="3">${esc(lines(s.title_bonus))}</textarea></label></div>
+          <div class="ob"><label class="f"><span class="ot" style="margin:0">Title words that rank far lower</span><textarea id="h_penalty" rows="3">${esc(lines(s.title_penalty))}</textarea></label></div>
+          <div class="ob"><label class="f"><span class="ot" style="margin:0">Re-uploads and compilations (rank lower)</span><textarea id="h_reedit" rows="3">${esc(lines(s.reedit_words))}</textarea></label></div>
+        </div>
+        <div class="row" style="margin-top:12px"><button class="btn primary" data-act="huntsave">Save settings</button><button class="btn ghost" data-act="huntreset">Restore GTA 6 settings</button></div>
+      </details></section>
+    ${H.items.length ? `<div class="hunt-bar"><span class="sub">Clip into</span><select id="h_creator" aria-label="Clip into">${crOpts}</select>
+      <button class="btn" data-act="hunttop">${ic("scissors")}Clip the top</button><select id="h_top" aria-label="How many">${[1, 3, 5, 10].map(n => `<option ${String(n) === keepTop ? "selected" : ""}>${n}</option>`).join("")}</select>
+      ${huntSel().size ? `<button class="btn primary" data-act="huntticked">${ic("scissors")}Clip ${huntSel().size} ticked</button>` : ""}
+      <span class="grow"></span><span class="sub">${H.items.length} to choose from${H.hidden ? ` · ${H.hidden} hidden` : ""}</span></div>
+      <div class="grid">${H.items.map((it, i) => huntCard(it, i + 1)).join("")}</div>`
+      : st.running ? "" : `<div class="empty"><b>Nothing found yet</b>Press Search. It takes a minute or two: each channel and search is read, then the best finds are looked at closely.</div>`}
+    ${H.clipped.length ? `<section class="card" style="margin-top:20px"><h3 style="margin:0">Already clipped</h3><div class="hunt-done">${H.clipped.map(it => `<div class="sub">${esc(PLATN[it.platform])} · <a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(it.title || it.url)}</a>${it.channel ? " · " + esc(it.channel) : ""}</div>`).join("")}</div></section>` : ""}`;
+  if ($("#h_creator")) $("#h_creator").value = keepCr || (creatorId() || "");
+}
+document.addEventListener("change", e => {
+  const k = e.target.dataset?.hsel; if (!k) return;
+  e.target.checked ? huntSel().add(k) : huntSel().delete(k); drawHunt();
+});
 
 /* ============================================================ add bar */
 function drawAdd(variant) {
@@ -1394,6 +1527,7 @@ function drawAdd(variant) {
         <label><input type="checkbox" id="o_captions" data-caption-toggle ${c?.captions === false ? "" : "checked"}>Generate captions</label></div>
         ${choice("o_style", Object.entries(S.status.styles).map(([k, v]) => ({v:k, label:v, prev:capPrev(k)})), c?.style ?? "bounce", c?.captions === false)}</div>
       <div class="ob"><div class="ot">Layout</div>${choice("o_layout", Object.entries(S.status.layouts).map(([k, v]) => ({v:k, label:LAYOUT_SHORT[k] || v, title:v, prev:`<span class="lay-prev ${esc(k)}"><span class="ph"><i></i></span></span>`})), c?.layout ?? "blur")}</div>
+      <div class="ob wide"><label class="sw"><input type="checkbox" id="o_smart" ${c?.smart_edit === false ? "" : "checked"}><span>Smart edit<small>The AI cuts dead air, adds punch-in zooms and a slow replay of the payoff when it helps. Without an AI key, long pauses are still cut.</small></span></label></div>
       <div class="ob"><div class="ot">Video quality</div><input type="hidden" id="o_quality" value="720"><div class="seg" role="group" aria-label="Video quality">
         <button type="button" data-seg="o_quality" data-v="720" aria-pressed="true">720p<small>Fast</small></button>
         <button type="button" data-seg="o_quality" data-v="1080" aria-pressed="false">1080p<small>Sharper, about 2x slower</small></button></div></div>
@@ -1475,7 +1609,7 @@ const targetCreator = () => creatorId() || $("#o_creator")?.value || "";
 function jobOptions() {
   const n = id => { const v = $(id).value; return v === "" ? null : Number(v); };
   const o = {max_clips:n("#o_max"), min_len:n("#o_min"), max_len:n("#o_maxlen"), captions:$("#o_captions").checked, style:$("#o_style").value, layout:$("#o_layout").value, quality:n("#o_quality"),
-    hook_text:$("#o_hook").value.trim(), description_text:$("#o_desc").value.trim(), lang:$("#o_lang")?.value || "en"};
+    hook_text:$("#o_hook").value.trim(), description_text:$("#o_desc").value.trim(), lang:$("#o_lang")?.value || "en", smart_edit:$("#o_smart") ? $("#o_smart").checked : true};
   if (n("#o_from") !== null) o.range_start = n("#o_from") * 60;
   if (n("#o_to") !== null) o.range_end = n("#o_to") * 60;
   return o;
@@ -1693,7 +1827,15 @@ async function makeClips() {
   const who = targetCreator(), opts = jobOptions();
   for (const l of A.links.filter(x => x.state === "ok")) {
     l.sending = true; drawAtt();
-    try { await send("/api/jobs", {url: l.url, options: opts, creator: who}); l.state = "done"; started++; }
+    try {
+      try { await send("/api/jobs", {url: l.url, options: opts, creator: who}); }
+      catch (e) {   // the same video, already added: ask before clipping it twice
+        if (e.status !== 409) throw e;
+        if (!await ask("Already added", e.message, "Clip it again")) { l.state = "bad"; l.msg = "Already added, not clipped again."; failed++; l.sending = false; drawAtt(); continue; }
+        await send("/api/jobs", {url: l.url, options: opts, creator: who, again: true});
+      }
+      l.state = "done"; started++;
+    }
     catch (e) { l.state = "bad"; l.msg = e.message; failed++; }
     l.sending = false; drawAtt();
   }
@@ -1786,6 +1928,7 @@ function jobHtml(j) {
         <label class="selck" title="Select this video and its clips"><input type="checkbox" data-sel="j:${j.id}" ${sel().has("j:" + j.id) ? "checked" : ""} aria-label="Select this video"></label>`}</div></div>
     ${busy ? `<div class="bar"><i style="width:${Math.round(j.progress * 100)}%"></i></div><p class="sub">${esc(j.stage)} · ${Math.round(j.progress * 100)}%</p>` : ""}
     ${j.status === "done" && !j.clips.length ? `<p class="sub">${esc(j.stage)}</p>` : ""}
+    ${j.duplicate_of ? `<p class="sub">${ic("warn")} This file was already added before${j.duplicate_of.title ? ` as “${esc(j.duplicate_of.title)}”` : ""}.</p>` : ""}
     ${j.error ? `<div class="err">${esc(j.error)}<button class="rep" data-act="report" data-ctx="${esc("Video failed: " + (j.title || j.source.name || "") + " | " + j.error)}">Report this</button></div>` : ""}${j.ai?.note ? `<p class="sub">${esc(j.ai.note)}</p>` : ""}
     ${j.clips.length ? `<div class="grid">${j.clips.map(c => clipHtml(j, c)).join("")}</div>` : ""}`;
 }
@@ -1905,12 +2048,14 @@ function drawCreatorForm() {
       <div class="fields"><label class="sw span"><input type="checkbox" data-k="captions" data-caption-toggle ${c.captions === false ? "" : "checked"}>Generate captions</label>
         <label class="f">Caption style<select data-k="style" data-caption-style ${c.captions === false ? "disabled" : ""}>${opts(S.status.styles, c.style)}</select></label>
         <label class="f">Layout<select data-k="layout">${opts(S.status.layouts, c.layout)}</select></label>
+        <label class="f">Webcam position (%)<input data-k="facecam_box" value="${esc(c.facecam_box || "")}" placeholder="Found by itself"><small class="sub" style="font-weight:400">For the facecam layouts. Left, top, width, height in percent of the stream picture, for example 0, 0, 25.7, 25.7 for a webcam in the top left corner. Empty: PeakCut looks for it.</small></label>
         <label class="f">Game<input data-k="game" value="${esc(c.game || "")}" placeholder="Read from the title"><small class="sub" style="font-weight:400">Left empty, the game is read from the stream's title. Set it for a streamer whose title says nothing: GTA 6, Fortnite, Elden Ring.</small></label>
         <label class="f">Shortest clip (seconds)<input data-k="min_len" type="number" value="${c.min_len}"></label>
         <label class="f">Longest clip (seconds)<input data-k="max_len" type="number" value="${c.max_len}"></label>
         <label class="f">Clips per video<input data-k="max_clips" type="number" value="${c.max_clips}"></label>
         <label class="f span">Big text on every clip<input data-k="hook_text" maxlength="60" value="${esc(c.hook_text || "")}" placeholder="Left empty, the AI writes a different one for each clip"><small class="sub" style="font-weight:400">For a campaign that asks for a set line on every clip. It is shown exactly as typed.</small></label>
-        <label class="f span">Description for every clip<textarea data-k="description_text" rows="3" maxlength="2000" placeholder="Left empty, the AI writes a different one for each clip">${esc(c.description_text || "")}</textarea><small class="sub" style="font-weight:400">Written once, used as the description of every clip of this creator, exactly as typed. It is posted as it is, without the AI's hashtags.</small></label>
+        <label class="f span">Description for every clip<textarea data-k="description_text" rows="3" maxlength="2000" placeholder="Left empty, the AI writes a different one for each clip">${esc(c.description_text || "")}</textarea><small class="sub" style="font-weight:400">Written once, used as the description of every clip of this creator, exactly as typed. It is posted as it is, without the AI's hashtags. While it is set, the hook writer leaves the description alone.</small></label>
+        <label class="f span">Brief for the hook writer<textarea data-k="hook_brief" rows="8" maxlength="6000" placeholder="What this creator's clips need: the campaign's terms, required tags or mentions, the style of hooks and titles, words to avoid, and a few examples of hooks that did well.">${esc(c.hook_brief || "")}</textarea><small class="sub" style="font-weight:400">Read by the hook writer (Settings, AI) together with the master prompt, for every clip of this creator. Leave empty to use the master prompt alone.</small></label>
         <label class="f">Minutes of live stream to keep<input data-k="buffer_min" type="number" value="${c.buffer_min}"></label></div></div>
     <div class="card"><h2>Posting</h2><p class="help">${A.length ? "Choose the accounts this creator's clips go to. One account can be shared by several creators." : "No accounts are connected yet. Connect one in Settings, then come back."}</p>
       ${A.length ? `<div class="row" style="margin-bottom:16px">${A.map(a => `<label class="ck"><input type="checkbox" data-acc value="${esc(a.id)}" ${c.accounts.includes(a.id) ? "checked" : ""}>${esc(a.label)} · ${esc(a.name)}</label>`).join("")}</div>` : `<button class="btn" data-act="go" data-v="settings" style="margin-bottom:16px">${ic("cog")}Open Settings</button>`}
@@ -2053,6 +2198,15 @@ const setTabs = () => [
   ["apps", "Connected apps", "plug", "Where your clips get posted"],
   ...(S.status.user?.is_admin ? [["speech", "Speech models", "chat", "The languages PeakCut can hear"],
                                  ["storage", "Storage", "folder", "Where videos and clips are kept"]] : [])];
+function wrHints() {
+  const k = S.ai, w = S.wr, sel = $("#wr_provider"); if (!k || !w || !sel) return;
+  const pv = k.providers.find(x => x.id === sel.value) || k.providers[0], same = pv.id === w.provider;
+  $("#wr_key").placeholder = same && w.has_key ? `Saved${w.key_hint ? ", ends in " + w.key_hint : ""}. Paste a new key to replace it` : pv.needs_key ? "Paste your key" : "Not needed";
+  $("#wr_keyhint").innerHTML = pv.key_url ? `Get a key at <a href="${esc(pv.key_url)}" target="_blank" rel="noopener">${esc(pv.key_url.replace("https://", ""))}</a>. The key stays on this server.` : "The key stays on this server.";
+  $("#wr_model").placeholder = pv.example ? "For example " + pv.example : "The model id, exactly as the service names it";
+  $("#wr_base").placeholder = pv.address || "http://127.0.0.1:1234/v1";
+  $("#wr_basewrap").hidden = pv.id !== "custom" && !(same && w.base_url);
+}
 function aiHints() {
   const k = S.ai, sel = $("#ai_provider"); if (!k || !sel) return;
   const pv = k.providers.find(x => x.id === sel.value) || k.providers[0], same = pv.id === k.provider;
@@ -2071,7 +2225,7 @@ async function drawSettings() {
   const body = $("#setbody");
   try {
     if (tab === "ai") {
-      const k = S.ai = await api("/api/ai");
+      const k = S.ai = await api("/api/ai"), w = S.wr = await api("/api/writer");
       body.innerHTML = `<section class="set-sec"><h2>AI</h2><p class="help">PeakCut uses an AI model to pick the moments worth clipping and to write hooks, titles and captions. Use your own key from any of these services. You pay that service directly. Without a key, clips are picked by loudness.</p>
           <div class="ai-state">${k.ready ? `<span class="pill ok">${ic("check")}Ready</span><span class="sub">${esc(k.label)} · ${esc(k.models[0] || "")}</span>` : `<span class="pill warn">Not set up</span><span class="sub">Choose a service, paste your key and pick a model.</span>`}</div>
           <div class="ai-form">
@@ -2081,8 +2235,21 @@ async function drawSettings() {
             <label class="f">Model<span class="with"><input id="ai_model" list="ai_models" value="${esc(k.models.join(", "))}" spellcheck="false"><button class="btn" type="button" data-act="aimodels">Find models</button></span>
               <datalist id="ai_models"></datalist><span class="hint">A fast, inexpensive model is the right choice. Add a second one after a comma to fall back on.</span></label>
           </div>
-          <div class="row" style="margin-top:20px"><button class="btn primary" data-act="aisave">Save and test</button>${k.ready ? `<button class="btn" data-act="aitest">Test again</button>` : ""}</div></section>`;
-      aiHints();
+          <div class="row" style="margin-top:20px"><button class="btn primary" data-act="aisave">Save and test</button>${k.ready ? `<button class="btn" data-act="aitest">Test again</button>` : ""}</div></section>
+        <section class="set-sec" style="margin-top:28px"><h2>Hook writer</h2><p class="help">A second, stronger AI that rewrites the hook, title and description of every clip the AI above decides to make. It reads the clip's words, what was said around it, frames of the picture, the master prompt below and the creator's own brief (on each creator's Setup page). If it fails or runs out of quota, the clip still comes out with the first AI's text.</p>
+          <div class="ai-state">${w.active ? `<span class="pill ok">${ic("check")}On</span><span class="sub">${esc(w.label)} · ${esc(w.models[0] || "")}</span>` : w.enabled ? `<span class="pill warn">Not set up</span>` : `<span class="pill">Off</span><span class="sub">Clips use the first AI's hooks.</span>`}</div>
+          <div class="ai-form">
+            <label class="sw span"><input type="checkbox" id="wr_on" ${w.enabled ? "checked" : ""}><span>Use the hook writer<small>One extra AI call per clip, made before the clip is rendered.</small></span></label>
+            <label class="f">AI service<select id="wr_provider">${k.providers.map(x => `<option value="${esc(x.id)}" ${x.id === (w.provider || "anthropic") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></label>
+            <label class="f">Key<input id="wr_key" type="password" autocomplete="off" spellcheck="false"><span class="hint" id="wr_keyhint"></span></label>
+            <label class="f" id="wr_basewrap">Address<input id="wr_base" value="${esc(w.base_url || "")}" spellcheck="false"><span class="hint">Only needed for a custom service.</span></label>
+            <label class="f">Model<span class="with"><input id="wr_model" list="wr_models" value="${esc(w.models.join(", "))}" spellcheck="false"><button class="btn" type="button" data-act="wrmodels">Find models</button></span>
+              <datalist id="wr_models"></datalist><span class="hint">A strong model that can look at pictures. Add a second one after a comma to fall back on.</span></label>
+            <label class="sw span"><input type="checkbox" id="wr_frames" ${w.frames ? "checked" : ""}><span>Show it 3 frames of the clip<small>Better hooks for moments where little is said. The model must accept pictures.</small></span></label>
+            <label class="f span">Master prompt<textarea id="wr_master" rows="14" maxlength="8000" spellcheck="false">${esc(w.master)}</textarea><span class="hint">The general rules for every creator. Each creator's brief is added after it and wins where they disagree.${w.custom_master ? ` <a href="#" data-act="wrreset">Restore the built-in prompt</a>` : ""}</span></label>
+          </div>
+          <div class="row" style="margin-top:20px"><button class="btn primary" data-act="wrsave">Save${w.enabled ? " and test" : ""}</button>${w.active ? `<button class="btn" data-act="wrtest">Test again</button>` : ""}</div></section>`;
+      aiHints(); wrHints();
     }
     if (tab === "speech") {
       const r = await api("/api/speech");
@@ -2220,8 +2387,12 @@ function drawClipDlg(full) {
         <div class="job-head" style="margin:0"><div><span class="badge ${scoreCls(c.score)}" style="position:static">${c.judges ? "Words " + c.judges.words + (c.judges.reaction ? " · Reaction " + c.judges.reaction : "") : c.score ? "Score " + c.score : "Clipped by hand"}</span>
           <p class="sub" style="margin-top:8px">${esc(c.reason || "")}</p></div><button class="btn icon ghost" data-act="closedlg" aria-label="Close">${ic("x")}</button></div>
         <h3>On the video</h3>
+        ${c.scene ? `<p class="sub" style="margin:-4px 0 4px">${esc(c.scene)}</p>` : ""}
         <label class="f">Big text<input data-f="hook" value="${esc(c.hook)}"></label>
+        ${(c.hook_variants || []).length > 1 ? `<div class="hookvars" aria-label="Other hooks the AI wrote">${c.hook_variants.map(h => `<button type="button" class="chip ${h === c.hook ? "on" : ""}" data-act="usehook" data-h="${esc(h)}" title="Use this hook">${esc(h)}</button>`).join("")}</div>` : ""}
         <label class="sw"><input type="checkbox" data-f="captions" data-caption-toggle ${c.captions === false ? "" : "checked"}>Generate captions</label>
+        <label class="sw"><input type="checkbox" data-f="smart_edit" ${c.smart_edit === false ? "" : "checked"}>Smart edit (cut pauses, zooms, replay)</label>
+        ${c.edit_note ? `<div class="edit-note">${esc(c.edit_note)}</div>` : c.smart_edit !== false && c.edit && (c.edit.notes || c.edit.cuts?.length || c.edit.zooms?.length || c.edit.replay) ? `<div class="edit-note">${c.edit.by === "auto" ? "Edited without the AI: " : "Smart edit: "}${[c.edit.cuts?.length ? c.edit.cuts.length + " pause" + (c.edit.cuts.length > 1 ? "s" : "") + " cut" : "", c.edit.zooms?.length ? c.edit.zooms.length + " zoom" + (c.edit.zooms.length > 1 ? "s" : "") : "", c.edit.replay ? "slow replay" : ""].filter(Boolean).join(", ") || "nothing needed"}.${c.edit.notes && c.edit.by !== "auto" ? " " + esc(c.edit.notes) : ""}</div>` : ""}
         <div class="two"><label class="f">Caption style<select data-f="style" data-caption-style ${c.captions === false ? "disabled" : ""}>${opts(S.status.styles, c.style)}</select></label>
           <label class="f">Layout<select data-f="layout">${opts(S.status.layouts, c.layout)}</select></label></div>
         <div class="two"><label class="f">Start (seconds)<input data-f="start" type="number" step="0.5" value="${c.start}"></label>
@@ -2322,6 +2493,7 @@ document.addEventListener("change", async e => {
     if (t.id === "o_captions") t.dataset.overridden = "true";
     syncCaptionStyle(t);
   }
+  if (t.id === "wr_provider") { $("#wr_models").innerHTML = ""; if (S.wr && t.value !== S.wr.provider) { $("#wr_model").value = ""; $("#wr_base").value = ""; } return wrHints(); }
   if (t.id === "ai_provider") { $("#ai_models").innerHTML = ""; if (S.ai && t.value !== S.ai.provider) { $("#ai_model").value = ""; $("#ai_base").value = ""; } return aiHints(); }
   if (t.dataset.sel) {
     const k = t.dataset.sel;
@@ -2356,6 +2528,32 @@ document.addEventListener("click", async e => {
         $("#ai_models").innerHTML = r.models.map(m => `<option value="${esc(m)}">`).join("");
         toast(r.models.length ? `${r.models.length} models found. Click the model box to pick one.` : "The service listed no models. Type the model yourself.", r.models.length ? "ok" : "");
         if (r.models.length) $("#ai_model").focus();
+      } finally { b.disabled = false; }
+      return;
+    }
+    if (a === "wrmodels") {
+      b.disabled = true;
+      try {
+        const r = await send("/api/writer/models", {provider: $("#wr_provider").value, base_url: $("#wr_base").value, key: $("#wr_key").value});
+        $("#wr_models").innerHTML = r.models.map(m => `<option value="${esc(m)}">`).join("");
+        toast(r.models.length ? `${r.models.length} models found. Click the model box to pick one.` : "The service listed no models. Type the model yourself.", r.models.length ? "ok" : "");
+        if (r.models.length) $("#wr_model").focus();
+      } finally { b.disabled = false; }
+      return;
+    }
+    if (a === "wrreset") { if (S.wr) $("#wr_master").value = S.wr.master_default; return toast("Built-in prompt restored. Press Save to keep it.", "ok"); }
+    if (a === "wrsave" || a === "wrtest") {
+      b.disabled = true;
+      try {
+        if (a === "wrsave") await send("/api/writer", {enabled: $("#wr_on").checked, provider: $("#wr_provider").value, models: $("#wr_model").value,
+          base_url: $("#wr_base").value, key: $("#wr_key").value, frames: $("#wr_frames").checked, master: $("#wr_master").value}, "PUT");
+        let ok = null, why = "";
+        const on = a === "wrtest" || $("#wr_on").checked;
+        if (on) { try { ok = await send("/api/writer/test"); } catch (err) { why = err.message; } }
+        await drawSettings();
+        if (!on) toast("Saved. The hook writer is off.", "ok");
+        else if (ok) toast(`Saved. ${ok.model} answered, so the hook writer is ready.`, "ok");
+        else toast(`Saved, but the test failed. ${why}`, "bad");
       } finally { b.disabled = false; }
       return;
     }
@@ -2402,6 +2600,32 @@ document.addEventListener("click", async e => {
     if (a === "addmore") { const u = $("#url"); return u && !u.value ? (u.focus(), toast("Paste another link, or drop a file anywhere on the box.")) : $("#file").click(); }
     if (a === "closedlg") return $("#clipdlg").close();
     if (a === "openclip") return openClip(d.j, d.c);
+    if (a === "usehook") { const i = $(`#clipdlg [data-f="hook"]`); if (i) i.value = d.h; $$("#clipdlg .hookvars .chip").forEach(x => x.classList.toggle("on", x === b)); return toast("Press Save and re-make clip to put it on the video.", "ok"); }
+    if (a === "huntsrc") { const H = S.hunt; if (!H) return; const on = new Set(H.settings.sources); on.has(d.k) ? on.delete(d.k) : on.add(d.k); H.settings.sources = [...on]; return drawHunt(); }
+    if (a === "huntrun") {
+      b.disabled = true;
+      try { S.hunt = await send("/api/hunt/run", {sources: S.hunt?.settings.sources || []}); drawHunt(); huntPoll(); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (a === "huntsave") { S.hunt = await send("/api/hunt/settings", huntForm(), "PUT"); toast("Search settings saved", "ok"); return drawHunt(); }
+    if (a === "huntreset") { if (!await ask("Restore the GTA 6 settings?", "Every list on this form goes back to how PeakCut came.", "Restore")) return; S.hunt = await send("/api/hunt/settings", huntDefaults(), "PUT"); return drawHunt(); }
+    if (a === "hunthide") { S.hunt = await send("/api/hunt/hide", {ids: [d.id]}); huntSel().delete(d.id); return drawHunt(); }
+    if (a === "huntopen") return window.open(d.url, "_blank", "noopener");
+    if (a === "hunttake" || a === "hunttop" || a === "huntticked") {
+      const body = {creator: $("#h_creator")?.value || "", options: {smart_edit: true}};
+      if (a === "hunttake") body.ids = [d.id];
+      else if (a === "huntticked") { body.ids = [...huntSel()]; if (!body.ids.length) return toast("Tick some videos first.", "bad"); }
+      else body.top = Number($("#h_top")?.value || 3);
+      b.disabled = true;
+      try {
+        const r = await send("/api/hunt/take", body);
+        S.hunt = r; huntSel().clear(); drawHunt(); tick();
+        if (r.started.length) toast(`${r.started.length === 1 ? "1 video is" : r.started.length + " videos are"} being clipped now. Find ${r.started.length === 1 ? "it" : "them"} under ${body.creator ? "the creator" : "All videos"}.`, "ok");
+        if (r.problems.length) toast(r.problems[0], "bad");
+      } finally { b.disabled = false; }
+      return;
+    }
     if (a === "newcreator") {
       const dlg = $("#formdlg");
       dlg.innerHTML = `<form method="dialog" class="dlg"><h2>New creator</h2><p class="help">Each creator gets their own workspace, folder, settings and accounts.</p>

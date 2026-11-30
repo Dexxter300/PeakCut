@@ -273,8 +273,11 @@ class Session:
             with self.lock:
                 self.seg_clock = max(self.seg_clock, self.samples / SR)
             p = f"p{self.part:02d}"
-            cmd = ["ffmpeg", "-v", "error", "-reconnect", "1", "-reconnect_streamed", "1",
-                   "-reconnect_delay_max", "10"]
+            cmd = ["ffmpeg", "-v", "error"]
+            if not any(".m3u8" in u for u in info["urls"]):
+                # HLS (Twitch, Kick) reloads its own playlist; with these flags ffmpeg 9 treats the playlist's end
+                # as a dropped connection and reconnects for ever, recording nothing.
+                cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"]
             for u in info["urls"]:
                 cmd += ["-i", u]
             a_in = "1:a:0" if len(info["urls"]) > 1 else "0:a:0"
@@ -691,7 +694,7 @@ class Session:
             lst.unlink(missing_ok=True)
         # Only the gameplay layout uses a webcam, and only once the clip's own file is written: the
         # webcam is looked for in it, once per stream.
-        if clip.get("layout") == "gameplay":
+        if clip.get("layout") in ("gameplay", "camtop"):
             if not self.facecam_checked:
                 self.facecam_box = self._find_facecam(src)
                 self.facecam_checked = True

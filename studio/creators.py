@@ -17,7 +17,7 @@ _lock = threading.RLock()
 DEFAULTS = {"name": "", "channel": "", "style": "bounce", "layout": "blur", "captions": True, "min_len": 15, "max_len": 60,
             "max_clips": 6, "min_score": 80, "auto_watch": False, "buffer_min": 20, "live_per_hour": 4, "ai_every_min": 3, "ai_only_on_spike": True, "auto_jump_pct": 60,
             "plan": "free", "decide_mode": "both", "must_clip_min": 0, "min_gap_min": 2,
-            "game": "", "hook_text": "", "description_text": "",
+            "game": "", "hook_text": "", "description_text": "", "hook_brief": "", "facecam_box": "",
             "trigger_words": "clip that, clip it",
             "autopost": False, "accounts": [], "post_min_score": 75, "post_gap_min": 45, "daily_cap": 6,
             "privacy": "public", "post_footer": "", "rate_per_1k": 0.0, "channels": {},
@@ -29,6 +29,32 @@ def clean_hook(v) -> str:
     """The big text a person typed for their clips: one line, as they wrote it (links and @names stay, a campaign
     may need them), and short enough to sit in the box on the video."""
     return " ".join("".join(ch if ch.isprintable() else " " for ch in str(v or "")).split())[:60]
+
+
+def clean_facecam_box(v) -> str:
+    """The webcam's place typed on Setup: four numbers, percent of the frame (left, top, width, height), or empty
+    for "find it by itself"."""
+    import re as _re
+    nums = [float(x) for x in _re.findall(r"\d+(?:\.\d+)?", str(v or ""))]
+    if not nums:
+        return ""
+    if len(nums) != 4:
+        raise ValueError("Webcam position: four numbers, in percent of the frame: left, top, width, height.")
+    x, y, w, h = nums
+    if not (0 <= x < 100 and 0 <= y < 100 and 3 <= w <= 100 and 3 <= h <= 100 and x + w <= 100.5 and y + h <= 100.5):
+        raise ValueError("Webcam position: the box has to fit inside the frame (percent: left, top, width, height).")
+    return ", ".join(f"{n:g}" for n in (x, y, w, h))
+
+
+def facecam_pixels(box: str, src_w, src_h):
+    """The hand-set webcam box in source pixels, or None."""
+    try:
+        x, y, w, h = (float(n) for n in str(box or "").split(","))
+    except ValueError:
+        return None
+    if not src_w or not src_h:
+        return None
+    return [round(x * src_w / 100), round(y * src_h / 100), round(w * src_w / 100), round(h * src_h / 100)]
 
 
 def clean_description(v) -> str:
@@ -92,6 +118,12 @@ def _clean(data: dict) -> dict:
             v = clean_hook(v)
         elif k == "description_text":
             v = clean_description(v)
+        elif k == "facecam_box":      # where the webcam is, set by hand: "x, y, width, height" in % of the frame
+            v = clean_facecam_box(v)
+        elif k == "hook_brief":       # the creator's brief for the hook writer: a long text, line breaks kept
+            nl = chr(10)
+            v = nl.join("".join(ch if ch.isprintable() or ch == chr(9) else " " for ch in line).rstrip()
+                        for line in str(v or "").replace(chr(13) + nl, nl).replace(chr(13), nl).split(nl)).strip()[:6000]
         elif k == "rate_per_1k":
             v = max(0.0, min(1000.0, float(v or 0)))
         elif k == "plan":

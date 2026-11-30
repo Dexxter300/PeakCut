@@ -333,21 +333,23 @@ def call(model: str, prompt: str, schema: dict, timeout: float | None = None):
     return {"gemini": _gemini, "openai": _openai, "anthropic": _anthropic}[how](model, prompt, schema, timeout)
 
 
-def see(prompt: str, image: bytes, timeout: float | None = None) -> tuple[str, int, int]:
-    """Ask one model about one picture: (the answer as text, tokens in, tokens out).
+def see(prompt: str, image, timeout: float | None = None, max_tokens: int = 300) -> tuple[str, int, int]:
+    """Ask one model about one picture, or a few: (the answer as text, tokens in, tokens out).
 
     Nothing is broken by a service that cannot look at pictures, or a model that is only text: the answer
     comes back empty, or says something the caller does not understand, and the caller carries on without
-    it. The picture is a JPEG, passed as base64 inside the ordinary message."""
-    if not ready() or not image or not models():
+    it. Each picture is a JPEG, passed as base64 inside the ordinary message. `image` is one picture (bytes) or a
+    list of them; empty ones are skipped. `max_tokens` is how long the answer may be (a JSON list needs more room
+    than a one-line answer)."""
+    images = [i for i in (image if isinstance(image, (list, tuple)) else [image]) if i]
+    if not ready() or not images or not models():
         return "", 0, 0
     model = models()[0]
-    b64 = base64.b64encode(image).decode()
+    pics = [base64.b64encode(i).decode() for i in images]
     how = PROVIDERS[provider()][2]
     if how == "gemini":
         body = {"contents": [{"role": "user", "parts": [
-            {"text": prompt},
-            {"inline_data": {"mimeType": "image/jpeg", "data": b64}}]}]}
+            {"text": prompt}] + [{"inline_data": {"mimeType": "image/jpeg", "data": b64}} for b64 in pics]}]}
         r = httpx.post(f"{base_url()}/{_gem(model)}:generateContent", json=body,
                        headers={"x-goog-api-key": key()}, timeout=timeout or 120)
         if r.status_code != 200:
@@ -358,9 +360,9 @@ def see(prompt: str, image: bytes, timeout: float | None = None) -> tuple[str, i
         sent = int(u.get("promptTokenCount") or 0)
         return text, sent, max(0, int(u.get("totalTokenCount") or 0) - sent)
     if how == "anthropic":
-        body = {"model": model, "max_tokens": 300, "messages": [{"role": "user", "content": [
-            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
-            {"type": "text", "text": prompt}]}]}
+        body = {"model": model, "max_tokens": max_tokens, "messages": [{"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}} for b64 in pics]
+            + [{"type": "text", "text": prompt}]}]}
         r = httpx.post(f"{base_url()}/messages", json=body, timeout=timeout or 120,
                        headers={"x-api-key": key(), "anthropic-version": "2023-06-01"})
         if r.status_code != 200:
@@ -371,8 +373,8 @@ def see(prompt: str, image: bytes, timeout: float | None = None) -> tuple[str, i
         return text, int(u.get("input_tokens") or 0), int(u.get("output_tokens") or 0)
     headers = {"Authorization": f"Bearer {key()}"} if key() else {}
     body = {"model": model, "stream": False, "messages": [{"role": "user", "content": [
-        {"type": "text", "text": prompt},
-        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}]}
+        {"type": "text", "text": prompt}] + [
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}} for b64 in pics]}]}
     r = httpx.post(f"{base_url()}/chat/completions", json=body, headers=headers, timeout=timeout or 120)
     if r.status_code != 200:
         _fail(r, model)

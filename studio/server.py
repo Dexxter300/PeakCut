@@ -22,7 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from . import admin as admins
-from . import account, load
+from . import account, load, writer
 from . import (accounts, ai, alerts, auth, brain, config, creators, ctx, db, jobs, live, media, posting,
                profiles, render, safe, transcribe, usage)
 
@@ -761,6 +761,12 @@ def create_from_link(body: dict = Body(...)):
     creator = str(body.get("creator") or "") or None
     if creator and not creators.get(creator):
         raise HTTPException(404, "No such creator")
+    if not body.get("again"):
+        # The same video (any spelling of its address) and the same part of it was added before: say so, instead of
+        # clipping it twice. The page asks the person and sends "again" if they want it anyway.
+        twin = jobs.already_added(url=url, options=body.get("options") or {})
+        if twin:
+            raise HTTPException(409, f"You already added this video: {(twin.get('title') or url)[:120]}. Add it again anyway?")
     try:
         with _create_lock:
             _job_slots()
@@ -774,6 +780,104 @@ def create_from_link(body: dict = Body(...)):
             job["thumb"] = True
         jobs.save(job)
     return jobs.public(job)
+
+
+# ---------------------------------------------------------------- finding videos to clip (studio/hunt.py)
+@app.get("/api/hunt")
+def hunt_get():
+    from . import hunt
+    return hunt.public()
+
+
+@app.put("/api/hunt/settings")
+def hunt_settings(body: dict = Body(...)):
+    from . import hunt
+    try:
+        hunt.save_settings(body)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return hunt.public()
+
+
+@app.post("/api/hunt/run")
+def hunt_run(body: dict = Body(default={})):
+    from . import hunt
+    _throttle("hunt:" + ctx.uid(), 20, 3600, "That is a lot of searches in one hour. Wait a little.")
+    try:
+        hunt.start(body.get("sources") if isinstance(body.get("sources"), list) else None)
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(409 if isinstance(e, RuntimeError) else 400, str(e))
+    return hunt.public()
+
+
+@app.post("/api/hunt/hide")
+def hunt_hide(body: dict = Body(...)):
+    from . import hunt
+    hunt.mark(_pairs_ids(body.get("ids")), hidden=not body.get("unhide"))
+    return hunt.public()
+
+
+def _pairs_ids(v) -> list:
+    return [str(x)[:20] for x in (v if isinstance(v, list) else [])[:200] if re.fullmatch(r"[0-9a-f]{6,20}", str(x))]
+
+
+@app.post("/api/hunt/take")
+def hunt_take(body: dict = Body(...)):
+    """Clip found videos: the ones ticked, or the best `top` still waiting. Each becomes a normal video job."""
+    from . import hunt
+    _need_verified()
+    _quota()
+    items = hunt.top(min(20, int(body.get("top") or 0))) if body.get("top") else hunt.get_items(_pairs_ids(body.get("ids")))
+    if not items:
+        raise HTTPException(400, "Nothing to clip: pick at least one video.")
+    creator = str(body.get("creator") or "") or None
+    if creator and not creators.get(creator):
+        raise HTTPException(404, "No such creator")
+    started, problems = [], []
+    for it in items:
+        url = it["url"]
+        if not media.site_allowed(url):
+            problems.append(f"{it.get('title') or url}: not a site PeakCut takes")
+            continue
+        try:
+            media.check_youtube(url)
+            _throttle("newjob:" + ctx.uid(), 30, 600)
+            with _create_lock:
+                _job_slots()
+                job = jobs.create({"type": "url", "url": url, "name": it.get("title") or url}, body.get("options") or {},
+                                  creator=creator)
+        except media.YouTubeBlocked as e:
+            problems.append(str(e))
+            continue
+        except HTTPException as e:
+            problems.append(str(e.detail))
+            break          # out of free slots: the rest would fail the same way
+        except (ValueError, TypeError) as e:
+            raise HTTPException(400, str(e) if isinstance(e, ValueError) else "Those options aren't valid.")
+        job.update(title=it.get("title") or "", uploader=it.get("channel") or "", duration=float(it.get("duration") or 0))
+        thumb = hunt.thumb_path(it["id"])
+        if thumb.is_file():
+            try:
+                (jobs.job_dir(job["id"]) / "clips").mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(thumb, jobs.job_dir(job["id"]) / "clips" / "thumb.jpg")
+                job["thumb"] = True
+            except OSError:
+                pass
+        jobs.save(job)
+        hunt.mark([it["id"]], job=job["id"])
+        started.append(job["id"])
+    return {"started": started, "problems": problems[:5], **hunt.public()}
+
+
+@app.get("/api/hunt/thumb/{iid}")
+def hunt_thumb(iid: str):
+    from . import hunt
+    if not re.fullmatch(r"[0-9a-f]{6,20}", iid):
+        raise HTTPException(404, "Not found")
+    f = hunt.thumb_path(iid)
+    if not f.is_file():
+        raise HTTPException(404, "Not found")
+    return FileResponse(f, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @app.post("/api/upload")
@@ -814,8 +918,22 @@ def create_from_file(file: UploadFile = File(...), options: str = Form("{}"), cr
     finally:
         tmp.unlink(missing_ok=True)
     job["source"]["path"] = str(dest)
+    _mark_twin_file(job, dest)
     jobs.enqueue(job)
     return jobs.public(job)
+
+
+def _mark_twin_file(job, path: Path):
+    """Remember what the uploaded file holds, and note it on the video when the same file was added before. The
+    upload has already happened by now, so it is clipped anyway: the page just says it is a repeat."""
+    try:
+        fp = media.file_fingerprint(path)
+    except OSError:
+        return
+    twin = jobs.already_added(fingerprint=fp)
+    job["source"]["fingerprint"] = fp
+    if twin and twin["id"] != job["id"]:
+        job["duplicate_of"] = {"id": twin["id"], "title": (twin.get("title") or twin["source"].get("name") or "")[:120]}
 
 
 # ---------------------------------------------------------------- big files, sent in pieces
@@ -978,6 +1096,7 @@ def upload_finish(upid: str):
         shutil.rmtree(d, ignore_errors=True)
     _disk.pop(ctx.uid(), None)
     job["source"]["path"] = str(dest)
+    _mark_twin_file(job, dest)
     jobs.enqueue(job)
     return jobs.public(job)
 
@@ -1403,6 +1522,49 @@ def ai_test(request: Request):
         raise HTTPException(400, str(e))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(502, ai.explain(e) or "The AI did not answer: " + _ai_error(e))
+
+
+# ---------------------------------------------------------------- the second AI, which writes the hooks
+@app.get("/api/writer")
+def writer_get(request: Request):
+    _admin(request)
+    return writer.public()
+
+
+@app.put("/api/writer")
+def writer_put(request: Request, body: dict = Body(...)):
+    _admin(request)
+    try:
+        out = writer.save(body)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    ctx.bump()
+    return out
+
+
+@app.post("/api/writer/models")
+def writer_models(request: Request, body: dict = Body(default={})):
+    _admin(request)
+    _throttle("wrmodels:" + ctx.uid(), 30, 600)
+    try:
+        return {"models": writer.list_models(body.get("provider"), body.get("base_url"), body.get("key"))}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, "The service did not give its list of models. Check the key, or type the model yourself. "
+                            + safe.friendly(e, 160).replace(writer.current()["key"] or chr(0), "<key>"))
+
+
+@app.post("/api/writer/test")
+def writer_test(request: Request):
+    _admin(request)
+    _throttle("wrtest:" + ctx.uid(), 20, 600)
+    try:
+        return writer.test()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, "The hook writer did not answer: " + safe.friendly(e, 300).replace(writer.current()["key"] or chr(0), "<key>"))
 
 
 # ---------------------------------------------------------------- speech models, one per spoken language

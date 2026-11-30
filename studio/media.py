@@ -78,6 +78,58 @@ def site_allowed(url: str) -> bool:
     return u.scheme in ("http", "https") and any(host == s or host.endswith("." + s) for s in config.ALLOWED_SITES)
 
 
+# ---------------------------------------------------------------- the same video, written differently
+# One video has many addresses: youtu.be/x, youtube.com/watch?v=x&t=40, m.youtube.com/shorts/x, a Twitch clip under
+# the channel or under clips.twitch.tv. They are all written one way here, so "is this already added?" and "is this
+# the one the search found?" give the right answer.
+_DROP_PARAMS = {"t", "start", "si", "feature", "pp", "ab_channel", "list", "index", "start_radio", "fbclid", "gclid",
+                "igshid", "ref", "ref_src", "tt_medium", "tt_content", "filter", "range", "sort"}
+_HOST_ALIASES = {"youtu.be": "youtube.com", "m.youtube.com": "youtube.com", "music.youtube.com": "youtube.com",
+                 "m.twitch.tv": "twitch.tv", "clips.twitch.tv": "clips.twitch.tv"}
+
+
+def canonical_url(url: str) -> str:
+    """One spelling per video: https, no www. or m., no tracking or start-time parts."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    try:
+        parts = urlsplit((url or "").strip())
+    except ValueError:
+        return (url or "").strip()
+    raw_host = (parts.hostname or "").lower()
+    host = _HOST_ALIASES.get(raw_host.removeprefix("www."), raw_host.removeprefix("www."))
+    path = parts.path.rstrip("/")
+    params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+              if k.lower() not in _DROP_PARAMS and not k.lower().startswith("utm_")]
+    if host == "youtube.com":
+        if raw_host == "youtu.be" and path:
+            params.append(("v", path.lstrip("/")))
+            path = "/watch"
+        m = re.match(r"^/(shorts|live|embed)/([\w-]+)$", path)
+        if m:
+            params.append(("v", m.group(2)))
+            path = "/watch"
+        params = [(k, v) for k, v in params if k == "v"]      # only the video id names a YouTube video
+    if host == "twitch.tv":
+        m = re.match(r"^/[\w-]+/clip/([\w-]+)$", path)
+        if m:
+            host, path = "clips.twitch.tv", "/" + m.group(1)
+    return urlunsplit(("https", host, path, urlencode(sorted(params)), ""))
+
+
+def file_fingerprint(path: Path) -> str:
+    """A short fingerprint of a file's contents (its size plus the start, middle and end), to spot the same upload
+    twice. Reading three slices instead of the whole file keeps it instant even for a 10 GB recording."""
+    import hashlib
+    p = Path(path)
+    size = p.stat().st_size
+    h = hashlib.sha256(str(size).encode())
+    with p.open("rb") as f:
+        for at in (0, max(0, size // 2 - 512 * 1024), max(0, size - 1024 * 1024)):
+            f.seek(at)
+            h.update(f.read(1024 * 1024))
+    return h.hexdigest()[:32]
+
+
 def run(cmd, cwd=None, timeout=3600):
     try:
         p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8",

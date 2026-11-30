@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import config, roman
+from . import config, montage, roman
 from .media import NO_WINDOW, run
 
 W, H = config.OUT_W, config.OUT_H
@@ -18,6 +18,9 @@ STYLES = {
              "strong": "00D7FF", "outline": 7, "pop": 114, "upper": True, "per": 2},
     "clean": {"label": "Clean", "font": "Poppins ExtraBold", "size": 100, "base": "FFFFFF", "active": "6BD7FF",
               "strong": "FFFFFF", "outline": 5, "pop": 106, "upper": False, "per": 4},
+    # Yellow words with a heavy black outline, one or two at a time: the look of the "facecam on top" clips.
+    "yellow": {"label": "Yellow", "font": "Poppins ExtraBold", "size": 150, "base": "1ADEFF", "active": "1ADEFF",
+               "strong": "1ADEFF", "outline": 14, "pop": 108, "upper": True, "per": 1},
 }
 HOOK = {"font": "Poppins ExtraBold", "size": 96, "ink": "14100E", "box": "FFFFFF", "pad_x": 36, "pad_y": 22, "radius": 26,
         "max_w": 900}
@@ -81,7 +84,8 @@ def install_fonts():
 LAYOUTS = {"blur": "Full frame + blurred fill", "zoom": "Zoomed in + blurred fill", "crop": "Fill the screen (centre crop)",
            "left": "Fill the screen, keep the left side", "right": "Fill the screen, keep the right side",
            "fit": "Full frame on black", "split": "Split screen: left half on top, right half below (two people)",
-           "gameplay": "Gameplay fills the screen, facecam in the corner"}
+           "gameplay": "Gameplay fills the screen, facecam in the corner",
+           "camtop": "Facecam on top, gameplay below, heading on a black bar"}
 _FILLS = ("crop", "left", "right", "gameplay")      # layouts where the picture covers the whole frame
 
 
@@ -129,6 +133,8 @@ def geometry(src_w, src_h, layout):
         return layout, fg_h, 300, 1380
     if layout == "split":
         return layout, fg_h, 230, H // 2        # captions sit on the line between the two people
+    if layout == "camtop":
+        return layout, fg_h, CAM_BAR // 2, CAM_BAR + CAM_H     # heading in the bar, captions on the seam
     return layout, fg_h, max(230, top - 190), min(1640, top + fg_h + 180)
 
 
@@ -239,7 +245,67 @@ PIP_W = 380            # how wide the facecam is in the 1080-wide frame
 PIP_MARGIN = 26
 
 
-def _filter(layout, fg_h, facecam=None):
+CAM_BAR = 300          # the black bar at the top of the "camtop" layout, which holds the heading
+CAM_H = 800            # the webcam below it: full width, its sides trimmed so the person fills it
+GAME_H = H - CAM_BAR - CAM_H
+
+
+def _cam_box(facecam, src_w, src_h, aspect=W / CAM_H):
+    """The webcam's box cut to the shape it is shown in, around its middle and inside the frame, so it fills the
+    full width without being stretched. A wide webcam loses its sides (the room), never the person."""
+    fx, fy, fw, fh = (float(v) for v in facecam)
+    cx, cy = fx + fw / 2, fy + fh / 2
+    if fw / fh > aspect:
+        fw = fh * aspect
+    else:
+        fh = fw / aspect
+    if src_w and src_h:
+        scale = min(1.0, src_w / fw, src_h / fh)
+        fw, fh = fw * scale, fh * scale
+        cx = min(max(cx, fw / 2), src_w - fw / 2)
+        cy = min(max(cy, fh / 2), src_h - fh / 2)
+    even = lambda v: max(2, int(v) // 2 * 2)                                       # noqa: E731
+    return even(fw), even(fh), even(cx - fw / 2), even(cy - fh / 2)
+
+
+def _game_window(facecam, src_w, src_h) -> str:
+    """The part of the stream shown as the game, under the webcam. The webcam (and whatever sits beside it, often
+    the chat) is left out: a webcam at the top means the game is taken from below it, when that keeps most of the
+    picture; otherwise the window is moved sideways just clear of the webcam's corner."""
+    a = W / GAME_H
+    fx, fy, fw, fh = (int(v) for v in facecam)
+    y0, y1 = 0, src_h
+    if fy + fh <= src_h / 2 and src_h - (fy + fh) >= 0.6 * src_h:
+        y0 = fy + fh                       # webcam along the top
+    elif fy >= src_h / 2 and fy >= 0.6 * src_h:
+        y1 = fy                            # webcam along the bottom
+    h = (y1 - y0) // 2 * 2
+    ww = min(src_w, int(h * a)) // 2 * 2
+    h = min(h, int(ww / a)) // 2 * 2
+    x0 = (src_w - ww) // 2
+    if y0 == 0 and y1 == src_h:            # the webcam is still in the rows: keep it out sideways
+        if fx + fw / 2 < src_w / 2 and x0 < fx + fw:
+            x0 = min(fx + fw, src_w - ww)
+        elif fx + fw / 2 >= src_w / 2 and x0 + ww > fx:
+            x0 = max(0, fx - ww)
+    return f"crop={ww}:{h}:{x0 // 2 * 2}:{y0 // 2 * 2},scale={W}:{GAME_H}"
+
+
+def _filter(layout, fg_h, facecam=None, src_w=0, src_h=0):
+    if layout == "camtop":
+        bar = f"pad={W}:{H}:0:{CAM_BAR}:black,setsar=1[v0];"
+        if facecam and len(facecam) == 4 and facecam[2] > 8 and facecam[3] > 8:
+            cw, ch, cx, cy = _cam_box(facecam, src_w, src_h)
+            game = f"scale={W}:{GAME_H}:force_original_aspect_ratio=increase,crop={W}:{GAME_H}"
+            if src_w and src_h:
+                game = _game_window(facecam, src_w, src_h)
+            return (f"[0:v]fps={config.OUT_FPS},split=2[g][c];"
+                    f"[c]crop={cw}:{ch}:{cx}:{cy},scale={W}:{CAM_H},setsar=1[cam];"
+                    f"[g]{game},setsar=1[gm];"
+                    f"[cam][gm]vstack," + bar)
+        # No webcam found: the game fills everything under the bar.
+        return (f"[0:v]fps={config.OUT_FPS},scale={W}:{H - CAM_BAR}:force_original_aspect_ratio=increase,"
+                f"crop={W}:{H - CAM_BAR}," + bar)
     if layout == "gameplay" and facecam:
         # The game fills the screen, and the webcam sits in the top corner of it, so a viewer sees
         # the play and the face at the same time.
@@ -278,6 +344,105 @@ def _hook_y(layout, hook_y, facecam=None):
     return hook_y
 
 
+EMOJI_FONTS = ["C:/Windows/Fonts/seguiemj.ttf", "/System/Library/Fonts/Apple Color Emoji.ttc",
+               "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf", "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+               "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf"]
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u2300-\u23FF\uFE0F\u200D\u20E3\u3030\u303D\u3297\u3299]+")
+
+
+def _emoji_glyph(text: str, height: int):
+    """One emoji (or a joined sequence) as a colour picture `height` pixels tall, or None when this machine has no
+    colour emoji font. Bitmap emoji fonts only open at their own size, so the glyph is drawn there and scaled."""
+    from PIL import Image, ImageDraw, ImageFont
+    for path in EMOJI_FONTS:
+        if not Path(path).is_file():
+            continue
+        for size in (height, 109, 160, 137, 96, 64):
+            try:
+                font = ImageFont.truetype(path, size)
+            except OSError:
+                continue
+            try:
+                box = font.getbbox(text, embedded_color=True)
+            except Exception:  # noqa: BLE001
+                box = font.getbbox(text)
+            gw, gh = max(1, box[2] - box[0]), max(1, box[3] - box[1])
+            img = Image.new("RGBA", (gw + 4, gh + 4), (0, 0, 0, 0))
+            ImageDraw.Draw(img).text((2 - box[0], 2 - box[1]), text, font=font, embedded_color=True)
+            bbox = img.getbbox()
+            if not bbox:
+                break
+            img = img.crop(bbox)
+            return img.resize((max(1, round(img.width * height / img.height)), height), Image.LANCZOS)
+    return None
+
+
+def hook_picture(hook: str, out: Path) -> tuple[int, int]:
+    """The camtop heading as a PNG: dark capitals in a white rounded box, one line or two balanced ones, emoji in
+    colour. Sized to sit inside the black bar. Returns its width and height."""
+    from PIL import Image, ImageDraw, ImageFont
+    text = " ".join(_clean(hook).upper().split())
+    text = " ".join(w for w in text.split() if not _EMOJI.fullmatch(w) or _emoji_glyph(w, 40) is not None)   # no font for it: left out
+    font_path = Path(__file__).resolve().parent / "fonts" / FONT_FILES["Poppins ExtraBold"]
+    max_w, max_h, pad_x, pad_y = 880, CAM_BAR - 50, 40, 22
+
+    def runs(line):
+        """The line cut into plain text and emoji, which are drawn with different fonts."""
+        out, pos = [], 0
+        for m in _EMOJI.finditer(line):
+            if m.start() > pos:
+                out.append(("t", line[pos:m.start()]))
+            out.append(("e", m.group(0)))
+            pos = m.end()
+        if pos < len(line):
+            out.append(("t", line[pos:]))
+        return out
+
+    glyphs = {}
+
+    def glyph(r, px):
+        if (r, px) not in glyphs:
+            glyphs[(r, px)] = _emoji_glyph(r, int(px * 1.02))
+        return glyphs[(r, px)]
+
+    def measure(line, font, px):
+        return sum(font.getlength(r) if k == "t" else (glyph(r, px).width + px * 0.16 if glyph(r, px) else 0)
+                   for k, r in runs(line))
+
+    words = text.split()
+    for px in range(86, 38, -2):
+        font = ImageFont.truetype(str(font_path), px)
+        lines = [text]
+        if measure(text, font, px) > max_w and len(words) > 1:
+            cut = min(range(1, len(words)), key=lambda i: max(measure(" ".join(words[:i]), font, px),
+                                                              measure(" ".join(words[i:]), font, px)))
+            lines = [" ".join(words[:cut]), " ".join(words[cut:])]
+        asc, desc = font.getmetrics()
+        line_h = int(px * 1.18)
+        widest = max(measure(l, font, px) for l in lines)
+        if widest <= max_w and line_h * len(lines) + 2 * pad_y <= max_h:
+            break
+    bw, bh = int(widest + 2 * pad_x), int(line_h * len(lines) + 2 * pad_y)
+    img = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((0, 0, bw - 1, bh - 1), radius=min(30, bh // 3), fill=(255, 255, 255, 255))
+    cap = px * 0.70                                  # a capital's height, for centring the line by eye
+    for i, line in enumerate(lines):
+        x = (bw - measure(line, font, px)) / 2
+        mid = pad_y + line_h * i + line_h / 2
+        for k, r in runs(line):
+            if k == "t":
+                d.text((x, mid + cap / 2), r, font=font, fill=(14, 16, 20, 255), anchor="ls")
+                x += font.getlength(r)
+            else:
+                g = glyph(r, px)
+                if g is not None:
+                    img.alpha_composite(g, (int(x + px * 0.08), int(mid - g.height / 2)))
+                    x += g.width + px * 0.16
+    img.save(out)
+    return bw, bh
+
+
 _qsv_ok = None
 RENDER_SECONDS = 600      # one clip's video encode; far beyond normal, so a frozen encoder is stopped, not waited on
 
@@ -291,8 +456,23 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
     if layout == "gameplay" and not (face and len(face) == 4):
         layout = "crop"     # no webcam found: the game fills the screen, which is still the right shape
     hook_y = _hook_y(layout, hook_y, face)
-    ass = build_ass(words if clip.get("captions", True) else [], start, end, clip.get("hook", ""), clip.get("style", "bounce"),
-                    clip.get("highlight_words", []), hook_y, cap_y)
+    hook = clip.get("hook", "")
+    # In the camtop layout the heading is drawn as a picture, so it can carry an emoji in colour: the caption
+    # renderer draws emoji as empty boxes.
+    picture_hook = layout == "camtop" and bool(_clean(hook))
+    highlight = list(clip.get("highlight_words", []))
+    # Smart edit (studio/montage.py): pauses cut out, punch-in zooms, a slow replay of the payoff. The plan's pieces
+    # are joined into one edited file first, and the clip is then made from that file, start to end, exactly as
+    # before; the captions are moved onto the edited time.
+    plan = clip.get("edit") if clip.get("smart_edit", True) else None
+    segs = None
+    if plan and montage.has_effect(plan):
+        segs = montage.timeline(plan, start, end)
+        words = montage.map_words(segs, words)
+        highlight += [w for w in plan.get("emphasis") or [] if w not in highlight]
+        start, end = 0.0, round(montage.total_len(segs), 3)
+    ass = build_ass(words if clip.get("captions", True) else [], start, end, "" if picture_hook else hook,
+                    clip.get("style", "bounce"), highlight, hook_y, cap_y)
     # The clip is made in a short work folder and moved into place afterwards. The caption step of ffmpeg cannot
     # open files whose full path is longer than 260 characters on Windows, which a data folder deep inside other
     # folders easily reaches. Inside the work folder every name is short and relative (a drive colon would also
@@ -301,19 +481,54 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
     try:
         # The title and description are also written into the file itself, for any place that reads them from it.
         meta = {"title": clip.get("title") or "", "description": clip.get("description") or "", "comment": clip.get("description") or ""}
-        return _render_in(work, src, out_dir, name, start, end, layout, fg_h, ass, face=face, meta=meta)
+        overlay = None
+        if picture_hook:
+            try:
+                overlay = hook_picture(hook, work / "hook.png")
+            except Exception:  # noqa: BLE001 - no picture: the heading is drawn by the caption renderer instead
+                ass = build_ass(words if clip.get("captions", True) else [], start, end, hook, clip.get("style", "bounce"),
+                                highlight, hook_y, cap_y)
+        if segs:
+            src = _edited(work, src, segs, plan, layout, (src_w, src_h))
+        return _render_in(work, src, out_dir, name, start, end, layout, fg_h, ass, face=face, meta=meta,
+                          size=(src_w, src_h), overlay=overlay)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layout, fg_h, ass: str, face=None, meta=None) -> dict:
+def _edited(work: Path, src: Path, segs, plan, layout, size) -> Path:
+    """The clip's pieces joined into one file, with the replay slowed down and the zooms drawn (see montage.py).
+    A zoom would move the webcam picture too, so layouts with a webcam get none. If the zooms cannot be drawn by this
+    ffmpeg, the edit is made without them; the cuts and the replay still happen."""
+    zooms = montage.map_zooms(segs, plan.get("zooms")) if layout not in montage.WEBCAM_LAYOUTS else []
+    out = work / "edit.mp4"
+    err = ""
+    for zz in ([zooms, []] if zooms else [[]]):
+        p = subprocess.run(montage.edit_command(src, out, segs, zz, size), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=RENDER_SECONDS)
+        if p.returncode == 0 and out.is_file():
+            return out
+        err = p.stderr[-800:]
+    raise RuntimeError(f"Smart edit failed: {err}")
+
+
+def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layout, fg_h, ass: str, face=None, meta=None,
+               size=(0, 0), overlay=None) -> dict:
     global _qsv_ok
     (work / f"{name}.ass").write_text(ass, encoding="utf-8")
     (work / "f").mkdir()
     for f in config.FONTS_DIR.glob("*.ttf"):
         shutil.copyfile(f, work / "f" / f.name)
-    fc = _filter(layout, fg_h, face) + f"[v0]ass={name}.ass:fontsdir=f[v]"
-    base = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", str(src),
+    fc = _filter(layout, fg_h, face, *size)
+    extra_in = []
+    if overlay:      # a picture laid over the frame (the camtop heading): placed by its own size, centred in the bar
+        ow, oh = overlay
+        fc += f"[v0][1:v]overlay={(W - ow) // 2}:{max(0, (CAM_BAR - oh) // 2)}[vh];"
+        extra_in, src_label = ["-i", "hook.png"], "vh"
+    else:
+        src_label = "v0"
+    fc += f"[{src_label}]ass={name}.ass:fontsdir=f[v]"
+    base = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", str(src), *extra_in,
             "-filter_complex", fc, "-map", "[v]", "-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
             "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
     for k, v in (meta or {}).items():

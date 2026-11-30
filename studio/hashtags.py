@@ -32,7 +32,8 @@ fuck fucking fucked shit damn bitch bitches ass dick pussy sex nigga nigger nigg
 """.split())
 
 CATEGORY_TAGS = {"funny": "funny", "fail": "fails", "clutch": "clutch", "rage": "rage", "shock": "shocking",
-                 "take": "hottake", "story": "storytime"}
+                 "take": "hottake", "story": "storytime", "bug": "glitch", "physics": "physics",
+                 "easter_egg": "eastereggs", "reaction": "reaction"}
 FILLER = ("shorts", "clips", "viral")
 CHANNEL_NOISE = {"live", "official", "tv", "gaming", "clips", "channel", "highlights", "youtube", "twitch", "kick", "tiktok", "stream"}
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9']{2,19}")
